@@ -9,10 +9,11 @@ import {
   searchMovies,
   getMoviesByVibe,
   getMovieDetails,
-  getConnectionBadges,
+  getSmartRecommendations,
   TMDB_IMG,
   MovieSummary,
   MovieDetails,
+  SmartRecommendation,
 } from "@/lib/tmdb";
 import {
   getMovieReviews,
@@ -37,9 +38,10 @@ export default function VibeCheckApp() {
   const [queue, setQueue] = useState<MovieSummary[]>([]);
   const [watchedIds, setWatchedIds] = useState<number[]>([]);
   const [selectedMovie, setSelectedMovie] = useState<MovieDetails | null>(null);
+  const [modalRecs, setModalRecs] = useState<SmartRecommendation[]>([]);
 
   const [recSeed, setRecSeed] = useState<MovieDetails | null>(null);
-  const [smartRecs, setSmartRecs] = useState<{ movie: MovieDetails; badges: string[] }[]>([]);
+  const [smartRecs, setSmartRecs] = useState<SmartRecommendation[]>([]);
   const [tab, setTab] = useState<"discover" | "queue">("discover");
 
   // Live Supabase community reviews state
@@ -85,15 +87,9 @@ export default function VibeCheckApp() {
 
   async function triggerSmartRecs(movieId: number) {
     const seed = await getMovieDetails(movieId);
+    const recs = await getSmartRecommendations(seed);
     setRecSeed(seed);
-    const candidates = seed.recommendations?.results?.slice(0, 6) || [];
-    const detailed = await Promise.all(candidates.map((c) => getMovieDetails(c.id)));
-    setSmartRecs(
-      detailed.map((cand) => ({
-        movie: cand,
-        badges: getConnectionBadges(seed, cand),
-      }))
-    );
+    setSmartRecs(recs);
   }
 
   function toggleQueue(movie: MovieSummary) {
@@ -123,6 +119,11 @@ export default function VibeCheckApp() {
     ]);
     setSelectedMovie(details);
     setCommunityReviews(liveReviews);
+
+    const recs = await getSmartRecommendations(details);
+    setModalRecs(recs);
+    setRecSeed(details);
+    setSmartRecs(recs);
   }
 
   async function handlePostReview(e: React.FormEvent) {
@@ -185,7 +186,7 @@ export default function VibeCheckApp() {
               Cinema curated by your exact mood.
             </h1>
             <p className="text-sm font-semibold opacity-90">
-              Queue or watch a film to unlock cast, director & genre matches.
+              Click, queue, or watch any film to unlock director, cast & genre matches.
             </p>
           </div>
           <button
@@ -204,7 +205,7 @@ export default function VibeCheckApp() {
             <div className="flex items-center justify-between mb-3">
               <h2 className="font-black text-sm sm:text-base flex items-center gap-1.5">
                 <Sparkles className="w-4 h-4 text-[#FF78AC]" />
-                Because you queued/watched{" "}
+                Because you checked out{" "}
                 <span className="underline decoration-[#FF78AC] decoration-2">
                   {recSeed.title}
                 </span>
@@ -412,6 +413,44 @@ export default function VibeCheckApp() {
                 ))}
               </div>
             </div>
+
+            {/* Related Movies by Director, Cast & Genre */}
+            {modalRecs.length > 0 && (
+              <div>
+                <h4 className="font-black text-xs uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-[#FF78AC]" />
+                  More Like This (Director, Cast & Genre Matches)
+                </h4>
+                <div className="flex gap-2.5 overflow-x-auto no-scrollbar pb-1">
+                  {modalRecs.map(({ movie, badges }) => (
+                    <div
+                      key={movie.id}
+                      onClick={() => openModal(movie.id)}
+                      className="min-w-[130px] max-w-[130px] cursor-pointer bg-white border-2 border-[#1A1A1A] rounded-xl overflow-hidden flex flex-col"
+                    >
+                      <img
+                        src={`${TMDB_IMG}${movie.poster_path}`}
+                        alt={movie.title}
+                        className="w-full aspect-[2/3] object-cover"
+                      />
+                      <div className="p-2 space-y-1">
+                        <p className="font-black text-[11px] line-clamp-1">{movie.title}</p>
+                        <div className="flex flex-wrap gap-1">
+                          {badges.slice(0, 2).map((b, idx) => (
+                            <span
+                              key={idx}
+                              className="text-[9px] font-bold bg-[#A8D5E3] border border-[#1A1A1A] px-1.5 py-0.5 rounded leading-tight"
+                            >
+                              {b}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Write Your Own Live Supabase Review Composer */}
             <form

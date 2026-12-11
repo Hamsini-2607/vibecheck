@@ -44,6 +44,11 @@ export interface MovieDetails extends MovieSummary {
   funFacts?: string[];
 }
 
+export interface SmartRecommendation {
+  movie: MovieSummary;
+  badges: string[];
+}
+
 export async function getTrendingMovies(): Promise<MovieSummary[]> {
   const res = await fetch(`${TMDB_BASE}/trending/movie/day?language=en-US`, { headers: headers() });
   const data = await res.json();
@@ -88,15 +93,12 @@ async function fetchWikipediaFunFacts(title: string, year?: string): Promise<str
     const summaryData = await summaryRes.json();
     if (!summaryData?.extract) return [];
 
-    // Split Wikipedia extract into crisp bite-sized trivia sentences
-    const sentences = summaryData.extract
+    return summaryData.extract
       .split(". ")
       .map((s: string) => s.trim())
       .filter((s: string) => s.length > 35 && s.length < 240)
       .slice(0, 3)
       .map((s: string) => (s.endsWith(".") ? s : `${s}.`));
-
-    return sentences;
   } catch {
     return [];
   }
@@ -113,26 +115,66 @@ export async function getMovieDetails(id: number): Promise<MovieDetails> {
   return movie;
 }
 
-export function getConnectionBadges(seed: MovieDetails, candidate: MovieDetails): string[] {
-  const badges: string[] = [];
-  const seedDirector = seed.credits.crew.find((c) => c.job === "Director");
-  const candDirector = candidate.credits.crew.find((c) => c.job === "Director");
+export async function getSmartRecommendations(seed: MovieDetails): Promise<SmartRecommendation[]> {
+  const director = seed.credits?.crew?.find((c) => c.job === "Director");
+  const lead1 = seed.credits?.cast?.[0];
+  const lead2 = seed.credits?.cast?.[1];
+  const topGenres = seed.genres?.slice(0, 2) || [];
 
-  if (seedDirector && candDirector && seedDirector.id === candDirector.id) {
-    badges.push(`🎬 Same Director: ${seedDirector.name}`);
+  const [dirData, cast1Data, cast2Data, genreData] = await Promise.all([
+    director
+      ? fetch(`${TMDB_BASE}/discover/movie?with_crew=${director.id}&sort_by=popularity.desc`, {
+          headers: headers(),
+        }).then((r) => r.json())
+      : Promise.resolve({ results: [] }),
+    lead1
+      ? fetch(`${TMDB_BASE}/discover/movie?with_cast=${lead1.id}&sort_by=popularity.desc`, {
+          headers: headers(),
+        }).then((r) => r.json())
+      : Promise.resolve({ results: [] }),
+    lead2
+      ? fetch(`${TMDB_BASE}/discover/movie?with_cast=${lead2.id}&sort_by=popularity.desc`, {
+          headers: headers(),
+        }).then((r) => r.json())
+      : Promise.resolve({ results: [] }),
+    topGenres.length
+      ? fetch(
+          `${TMDB_BASE}/discover/movie?with_genres=${topGenres
+            .map((g) => g.id)
+            .join(",")}&sort_by=popularity.desc&vote_count.gte=200`,
+          { headers: headers() }
+        ).then((r) => r.json())
+      : Promise.resolve({ results: [] }),
+  ]);
+
+  const map = new Map<number, SmartRecommendation>();
+
+  const addMovies = (list: MovieSummary[], badge: string) => {
+    for (const m of list || []) {
+      if (m.id === seed.id || !m.poster_path) continue;
+      if (!map.has(m.id)) {
+        map.set(m.id, { movie: m, badges: [badge] });
+      } else {
+        const existing = map.get(m.id)!;
+        if (!existing.badges.includes(badge)) {
+          existing.badges.push(badge);
+        }
+      }
+    }
+  };
+
+  if (director) addMovies(dirData.results?.slice(0, 4), `🎬 Same Director: ${director.name}`);
+  if (lead1) addMovies(cast1Data.results?.slice(0, 4), `🎭 Starring ${lead1.name}`);
+  if (lead2) addMovies(cast2Data.results?.slice(0, 3), `🎭 Starring ${lead2.name}`);
+  if (topGenres.length) {
+    addMovies(
+      genreData.results?.slice(0, 4),
+      `🎞️ ${topGenres.map((g) => g.name).join(" • ")}`
+    );
   }
 
-  const seedCastIds = new Set(seed.credits.cast.slice(0, 6).map((a) => a.id));
-  const sharedActor = candidate.credits.cast.slice(0, 8).find((a) => seedCastIds.has(a.id));
-  if (sharedActor) {
-    badges.push(`🎭 Same Actor: ${sharedActor.name}`);
-  }
-
-  const seedGenres = new Set(seed.genres.map((g) => g.id));
-  const sharedGenre = candidate.genres.find((g) => seedGenres.has(g.id));
-  if (sharedGenre) {
-    badges.push(`🎞️ Same Genre: ${sharedGenre.name}`);
-  }
-
-  return badges.length ? badges : ["✨ Similar Vibe"];
+  // Sort movies matching multiple criteria (e.g., same director + same actor) to the front
+  return Array.from(map.values())
+    .sort((a, b) => b.badges.length - a.badges.length)
+    .slice(0, 6);
 }
